@@ -323,6 +323,6 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 
   // 未知命令
-  sendResponse({ ok: false, error: `content_observer 不支援 command_type=${command_type}` });
+  sendResponse({ ok: false, error: `cdp_action_executor 不支援 command_type=${command_type}` });
   return true;
 });

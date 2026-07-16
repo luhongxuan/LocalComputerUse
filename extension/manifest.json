@@ -23,14 +23,14 @@
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["content_observer.js"],
+      "js": ["cdp_action_executor.js"],
       "run_at": "document_idle",
       "all_frames": false
     }
   ],
   "web_accessible_resources": [
     {
-      "resources": ["content_observer.js"],
+      "resources": ["cdp_action_executor.js"],
       "matches": ["<all_urls>"]
     }
   ]

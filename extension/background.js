@@ -18,4 +18,4 @@ chrome.runtime.onInstalled.addListener(() => {
 });
 
 // 引入 bridge_client（透過 importScripts，Service Worker 方式）
-importScripts("bridge_client.js");
+importScripts("agent_bridge.js");
