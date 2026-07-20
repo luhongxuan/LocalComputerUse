@@ -38,6 +38,8 @@ class ScreenManager:
         return int(round(width * scale)), int(round(height * scale)), scale
 
     def capture_screen(self):
+        time.sleep(0.5)
+
         sct_image = self.sct.grab(self.monitor)
         sct_image = Image.frombytes("RGB", sct_image.size, sct_image.bgra, "raw", "BGRX")
 
@@ -47,8 +49,8 @@ class ScreenManager:
         self.last_scale = scale
         scale_image = sct_image.resize((scale_width, scale_height)) if scale < 1.0 else sct_image   
 
-        #ts = time.strftime("%Y%m%d_%H%M%S")
-        path = os.path.join(self.screenshot_dir, f"screenshot.png")
+        ts = time.strftime("%Y%m%d_%H%M%S")
+        path = os.path.join(self.screenshot_dir, f"screenshot_{ts}.png")
         scale_image.save(path)
 
         self.buffer.seek(0)

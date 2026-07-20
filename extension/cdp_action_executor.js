@@ -155,6 +155,7 @@ function collectInteractiveElements() {
       inputtable: isInput,
       nearby_text: getNearbyText(el),
       occluded,
+      focused: el === document.activeElement, 
     });
   });
 

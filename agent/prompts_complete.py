@@ -475,19 +475,13 @@ EXECUTION_USER_TEMPLATE = """
 目前步驟（第 {current_step}/{total_steps} 步）：
 {plan}
 
-重要：
-- 你現在只需要完成上面這一個步驟。
-- 不要跳到後面的步驟。
-- 當你認為這個步驟已完成，輸出 request_verification。
-
 最近動作紀錄（最新在最後）：
 {history}
 
-目前頁面：{page_url}
-標題：{page_title}
-
-可互動元素清單：
-{elements}
+重要：
+- 你現在只需要完成上面這一個步驟，其他的動作都不要去想太多，專注在給你的這個目標要做甚麼就好。
+- 不要跳到後面的步驟。
+- 當你認為這個步驟已完成，輸出 request_verification。
 
 注意：
 - 元素清單只用來輔助判斷目標位置。
@@ -523,18 +517,18 @@ def build_execution_user(
         f"成功標準：{current.get('success_checks', '（根據目標判斷）')}\n\n"
         f"完成這個步驟後，輸出 request_verification。"
     )
-    if current_step == 2:
+    if current_step == 1:
         current["goal"] = "點擊身分證字號的那個字的下面的那個框框。"
     print(f"build_browser_execution_user: current_step={current_step}, plan_text={plan_text}")
     return EXECUTION_USER_TEMPLATE.format(
-        task=task,
+        #task=task,
         total_steps=len(plan),
         plan=plan_text,
         current_step=current_step,
         history=history_text or "(尚無)",
-        page_url=page_url or "(未知)",
-        page_title=page_title or "(未知)",
-        elements=elements_text,
+        #page_url=page_url or "(未知)",
+        #page_title=page_title or "(未知)",
+        #elements=elements_text,
         screenshot_width=screenshot_width,
         screenshot_height=screenshot_height,
     )

@@ -80,6 +80,7 @@ class AgentLoop:
         plan_steps: List[Dict],
         current_plan_step: int,
         image_b64: str,
+        image_source: str,
         elements_text: str,
         obs,
     ) -> str:
@@ -110,7 +111,7 @@ class AgentLoop:
             return "continue"
 
         result = parsed.get("action", "continue")
-        print(f"  [Verifier] step={current_plan_step} action={result} reason={parsed.get('reason','')}")
+        print(f"  [Verifier] step={current_plan_step} observation={parsed.get('observation','')} action={result} reason={parsed.get('reason','')} image_source={image_source}")
         if result == "advance_step":
             return "advance_step"
         if result == "task_failed":
@@ -214,7 +215,7 @@ class AgentLoop:
                 print(f"[!] 原始輸出：{raw[:300]}")
                 continue
 
-            print(f"[action] {action['action']}  reason={action.get('reason', '')}")
+            print(f"[action] {action['action']}  reason={action.get('reason', '')} image_source={shot['path']}")
 
             # ---- 終止型 ----
             if action["action"] == "finish_task":
@@ -271,10 +272,22 @@ class AgentLoop:
             shot_after = self.screen.capture_screen()
             image_b64_after = shot_after["image_base64"]
             elements_text_after = format_elements_for_prompt(obs.elements)
+            image_source_after = shot_after["path"]
+
+            self.logger.log(
+                "browser_observation_verify",
+                step=step,
+                plan_step=current_plan_step,
+                url=obs.page_url,
+                page_title=obs.page_title,
+                elements_count=len(obs.elements),
+                screenshot_path=obs.screenshot_path,
+                observation=[vars(e) | {"bounds": vars(e.bounds)} for e in obs.elements],
+            )
 
             verify_result = await self._call_verifier(
                 task, plan_steps, current_plan_step,
-                image_b64_after, elements_text_after, obs
+                image_b64_after, image_source_after, elements_text_after, obs
             )
             if verify_result == "advance_step":
                 current_plan_step += 1

@@ -60,6 +60,7 @@ class InteractiveElement:
     clickable: bool
     inputtable: bool
     nearby_text: str
+    focused: bool = False          # 第一版由 Extension 判斷，可後續補強
     occluded: bool = False          # 第一版由 elementFromPoint 判斷，可後續補強
 
 
@@ -346,9 +347,10 @@ def format_elements_for_prompt(elements: List[InteractiveElement]) -> str:
             flags.append("可輸入")
         if el.occluded:
             flags.append("⚠被遮擋")
+        if el.focused:
+            flags.append("已聚焦")
         flag_str = " ".join(flags)
         lines.append(
-            f"{el.element_id} | {el.tag:8s} | 用途:{purpose:15s} | 內容:{display_name}"
-            #f'@({int(b.x)},{int(b.y)}) {int(b.width)}x{int(b.height)} | {flag_str}'
+            f"{el.element_id} | {el.tag:8s} | 用途:{purpose:15s} | 內容:{display_name} | 狀態:{flag_str}"
         )
     return "\n".join(lines)
