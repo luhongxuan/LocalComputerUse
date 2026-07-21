@@ -72,90 +72,107 @@ function getNearbyText(el) {
  */
 let _elementRegistry = new Map();
 function collectInteractiveElements() {
-  const candidates = document.querySelectorAll(INTERACTIVE_SELECTOR);
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
+  function collectDocuments(doc, docs = []) {
+    docs.push(doc);
+    doc.querySelectorAll("frame, iframe").forEach(f => {
+      try {
+        if (f.contentDocument && f.contentDocument !== doc) {
+          collectDocuments(f.contentDocument, docs);
+        }
+      } catch (_) {}
+    });
+
+    return docs;
+  }
+
   const elements = [];
   let rawCount = 0;
-
   _elementRegistry.clear();
-  candidates.forEach((el) => {
-    rawCount++;
-    const rect = el.getBoundingClientRect();
 
-    // 過濾不可見
-    const isVisible =
-      rect.width > 0 &&
-      rect.height > 0 &&
-      rect.bottom > 0 &&
-      rect.right > 0 &&
-      rect.top < vh &&
-      rect.left < vw;
-    if (!isVisible) return;
+  allDocs = collectDocuments(document);
 
-    const style = window.getComputedStyle(el);
-    if (
-      style.display === "none" ||
-      style.visibility === "hidden" ||
-      style.opacity === "0"
-    )
-      return;
+  allDocs.forEach(doc => {
+    const candidates = document.querySelectorAll(INTERACTIVE_SELECTOR);
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    candidates.forEach((el) => {
+      rawCount++;
+      const rect = el.getBoundingClientRect();
 
-    const tag = el.tagName.toLowerCase();
-    const role =
-      el.getAttribute("role") ||
-      (tag === "input" ? el.type || "text" : "") ||
-      (tag === "a" ? "link" : "") ||
-      tag;
+      // 過濾不可見
+      const isVisible =
+        rect.width > 0 &&
+        rect.height > 0 &&
+        rect.bottom > 0 &&
+        rect.right > 0 &&
+        rect.top < vh &&
+        rect.left < vw;
+      if (!isVisible) return;
 
-    const isInput =
-      tag === "textarea" ||
-      el.getAttribute("contenteditable") === "true" ||
-      (tag === "input" && INPUTTABLE_INPUT_TYPES.has((el.type || "").toLowerCase()));
+      const style = window.getComputedStyle(el);
+      if (
+        style.display === "none" ||
+        style.visibility === "hidden" ||
+        style.opacity === "0"
+      )
+        return;
 
-    const isClickable =
-      tag === "button" ||
-      tag === "a" ||
-      el.onclick !== null ||
-      el.getAttribute("role") !== null ||
-      style.cursor === "pointer";
+      const tag = el.tagName.toLowerCase();
+      const role =
+        el.getAttribute("role") ||
+        (tag === "input" ? el.type || "text" : "") ||
+        (tag === "a" ? "link" : "") ||
+        tag;
 
-    // elementFromPoint 遮擋判斷（簡易版）
-    const cx = Math.round(rect.left + rect.width / 2);
-    const cy = Math.round(rect.top + rect.height / 2);
-    let occluded = false;
-    try {
-      const topEl = document.elementFromPoint(cx, cy);
-      occluded = topEl !== null && topEl !== el && !el.contains(topEl);
-    } catch (_) {}
+      const isInput =
+        tag === "textarea" ||
+        el.getAttribute("contenteditable") === "true" ||
+        (tag === "input" && INPUTTABLE_INPUT_TYPES.has((el.type || "").toLowerCase()));
 
-    // 元素文字
-    const text = (el.innerText || el.value || "").trim().slice(0, 120);
+      const isClickable =
+        tag === "button" ||
+        tag === "a" ||
+        el.onclick !== null ||
+        el.getAttribute("role") !== null ||
+        style.cursor === "pointer";
 
-    const id = `el_${elements.length}`;
-    _elementRegistry.set(id, el);
-    elements.push({
-      element_id: id,
-      tag,
-      role,
-      text,
-      label: (el.getAttribute("aria-label") || "").slice(0, 80),
-      aria_label: (el.getAttribute("aria-label") || "").slice(0, 80),
-      placeholder: (el.getAttribute("placeholder") || "").slice(0, 80),
-      title: (el.getAttribute("title") || "").slice(0, 80),
-      bounds: {
-        x: Math.round(rect.left),
-        y: Math.round(rect.top),
-        width: Math.round(rect.width),
-        height: Math.round(rect.height),
-      },
-      visible: true,
-      enabled: !el.disabled,
-      clickable: isClickable || !isInput,
-      inputtable: isInput,
-      nearby_text: getNearbyText(el),
-      occluded,
-      focused: el === document.activeElement, 
+      // elementFromPoint 遮擋判斷（簡易版）
+      const cx = Math.round(rect.left + rect.width / 2);
+      const cy = Math.round(rect.top + rect.height / 2);
+      let occluded = false;
+      try {
+        const topEl = document.elementFromPoint(cx, cy);
+        occluded = topEl !== null && topEl !== el && !el.contains(topEl);
+      } catch (_) {}
+
+      // 元素文字
+      const text = (el.innerText || el.value || "").trim().slice(0, 120);
+
+      const id = `el_${elements.length}`;
+      _elementRegistry.set(id, el);
+      elements.push({
+        element_id: id,
+        tag,
+        role,
+        text,
+        label: (el.getAttribute("aria-label") || "").slice(0, 80),
+        aria_label: (el.getAttribute("aria-label") || "").slice(0, 80),
+        placeholder: (el.getAttribute("placeholder") || "").slice(0, 80),
+        title: (el.getAttribute("title") || "").slice(0, 80),
+        bounds: {
+          x: Math.round(rect.left),
+          y: Math.round(rect.top),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        },
+        visible: true,
+        enabled: !el.disabled,
+        clickable: isClickable || !isInput,
+        inputtable: isInput,
+        nearby_text: getNearbyText(el),
+        occluded,
+        focused: el === document.activeElement, 
+      });
     });
   });
 
