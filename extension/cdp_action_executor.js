@@ -40,21 +40,30 @@ const INPUTTABLE_INPUT_TYPES = new Set([
 ]);
 
 /**
- * 取得元素最近的文字標籤（label / aria-labelledby / 前後文字）
+ * 取得元素最近的文字標籤
+ * 優先順序：aria-labelledby → <label for> → 緊鄰前一個兄弟節點 → 父元素直接文字節點
  */
+const LABEL_LIKE_TAGS = new Set(["span", "label", "td", "th", "p", "li", "dt", "legend", "caption"]);
+
 function getNearbyText(el) {
-  // aria-labelledby
+  // 1. aria-labelledby
   const labelledBy = el.getAttribute("aria-labelledby");
   if (labelledBy) {
     const ref = document.getElementById(labelledBy);
     if (ref) return ref.innerText.trim().slice(0, 80);
   }
-  // <label for=...>
+  // 2. <label for=...>
   if (el.id) {
     const lbl = document.querySelector(`label[for="${el.id}"]`);
     if (lbl) return lbl.innerText.trim().slice(0, 80);
   }
-  // 父元素裡最近的文字
+  // 3. 緊鄰的前一個兄弟節點（限標籤類型 + 長度 <= 30，避免抓到說明文字）
+  const prev = el.previousElementSibling;
+  if (prev && LABEL_LIKE_TAGS.has(prev.tagName.toLowerCase())) {
+    const text = (prev.innerText || "").trim();
+    if (text && text.length <= 30) return text.slice(0, 80);
+  }
+  // 4. 父元素的直接文字節點
   const parent = el.parentElement;
   if (parent) {
     const text = Array.from(parent.childNodes)
@@ -68,38 +77,43 @@ function getNearbyText(el) {
 }
 
 /**
- * 掃描頁面可互動元素，回傳正規化的 element 陣列
+ * 遞迴收集所有 frame/iframe 的 document
+ */
+function collectDocuments(doc, docs = []) {
+  docs.push(doc);
+  doc.querySelectorAll("frame, iframe").forEach((f) => {
+    try {
+      if (f.contentDocument && f.contentDocument !== doc) {
+        collectDocuments(f.contentDocument, docs);
+      }
+    } catch (_) {}
+  });
+  return docs;
+}
+
+/**
+ * 掃描頁面可互動元素（含遞迴 frame），回傳正規化的 element 陣列
+ * 新增：value（input 目前的值）、checked（checkbox/radio 狀態）
  */
 let _elementRegistry = new Map();
+
 function collectInteractiveElements() {
-  function collectDocuments(doc, docs = []) {
-    docs.push(doc);
-    doc.querySelectorAll("frame, iframe").forEach(f => {
-      try {
-        if (f.contentDocument && f.contentDocument !== doc) {
-          collectDocuments(f.contentDocument, docs);
-        }
-      } catch (_) {}
-    });
-
-    return docs;
-  }
-
   const elements = [];
   let rawCount = 0;
   _elementRegistry.clear();
 
-  allDocs = collectDocuments(document);
+  const allDocs = collectDocuments(document);
 
-  allDocs.forEach(doc => {
-    const candidates = document.querySelectorAll(INTERACTIVE_SELECTOR);
+  allDocs.forEach((doc) => {
+    const candidates = doc.querySelectorAll(INTERACTIVE_SELECTOR); // ★ 用 doc 不是 document
     const vw = window.innerWidth;
     const vh = window.innerHeight;
+
     candidates.forEach((el) => {
       rawCount++;
       const rect = el.getBoundingClientRect();
 
-      // 過濾不可見
+      // 技術性過濾：不可見 / 視窗外
       const isVisible =
         rect.width > 0 &&
         rect.height > 0 &&
@@ -136,17 +150,24 @@ function collectInteractiveElements() {
         el.getAttribute("role") !== null ||
         style.cursor === "pointer";
 
-      // elementFromPoint 遮擋判斷（簡易版）
+      // elementFromPoint 遮擋判斷
       const cx = Math.round(rect.left + rect.width / 2);
       const cy = Math.round(rect.top + rect.height / 2);
       let occluded = false;
       try {
-        const topEl = document.elementFromPoint(cx, cy);
+        const topEl = doc.elementFromPoint(cx, cy); // ★ 用 doc
         occluded = topEl !== null && topEl !== el && !el.contains(topEl);
       } catch (_) {}
 
-      // 元素文字
-      const text = (el.innerText || el.value || "").trim().slice(0, 120);
+      // 元素顯示文字（按鈕、連結用）
+      const text = (el.innerText || "").trim().slice(0, 120);
+
+      // ★ 獨立的 value 欄位（input/textarea 目前填入的值）
+      const value = (el.value ?? "").trim().slice(0, 120);
+
+      // ★ checkbox / radio 的勾選狀態
+      const isCheckable = tag === "input" && (el.type === "checkbox" || el.type === "radio");
+      const checked = isCheckable ? el.checked : null;
 
       const id = `el_${elements.length}`;
       _elementRegistry.set(id, el);
@@ -155,6 +176,8 @@ function collectInteractiveElements() {
         tag,
         role,
         text,
+        value,                                                        // ★ 新增
+        checked,                                                      // ★ 新增（null 表示不適用）
         label: (el.getAttribute("aria-label") || "").slice(0, 80),
         aria_label: (el.getAttribute("aria-label") || "").slice(0, 80),
         placeholder: (el.getAttribute("placeholder") || "").slice(0, 80),
@@ -171,13 +194,64 @@ function collectInteractiveElements() {
         inputtable: isInput,
         nearby_text: getNearbyText(el),
         occluded,
-        focused: el === document.activeElement, 
+        focused: el === doc.activeElement,                            // ★ 用 doc
       });
     });
   });
 
   return { elements, rawCount };
 }
+
+/**
+ * 抓取所有 frame 的完整可見文字與表格（供 Planner / SubPlanner Verifier 使用）
+ */
+function collectPageText() {
+  const MAX_CHARS = 8000;
+  const allDocs = collectDocuments(document);
+  let fullText = "";
+
+  allDocs.forEach((doc, idx) => {
+    try {
+      const body = doc.body;
+      if (!body) return;
+      const frameLabel = idx === 0 ? "" : `\n[Frame ${idx}]\n`;
+      fullText += frameLabel + (body.innerText || "").trim() + "\n";
+    } catch (_) {}
+  });
+
+  if (fullText.length > MAX_CHARS) {
+    fullText = fullText.slice(0, MAX_CHARS) + "\n...(截斷)";
+  }
+
+  // 表格結構化資料（所有 frame）
+  const tables = [];
+  allDocs.forEach((doc) => {
+    try {
+      doc.querySelectorAll("table").forEach((table, tIdx) => {
+        // 跳過被包在其他 table 裡的表格（排版用的內層表格）
+        // 但只跳一層，不用 closest
+        if (table.querySelector("table")) return;
+ 
+        const rows = [];
+        // 只取直接子 tr，不遞迴進子表格
+        table.querySelectorAll(":scope > tbody > tr, :scope > tr").forEach((tr) => {
+            const cells = Array.from(tr.querySelectorAll(":scope > th, :scope > td")).map(
+                (td) => td.innerText.trim().replace(/\s+/g, " ")
+            );
+            if (cells.some((c) => c.length > 0)) rows.push(cells);
+        });
+
+        if (rows.length < 2) return;
+        if (rows[0].length < 2) return;
+
+        tables.push({ table_index: tIdx, rows });
+    });
+    } catch (_) {}
+  });
+
+  return { text: fullText, tables, url: location.href, title: document.title };
+}
+
 
 // ---------------------------------------------------------------------------
 // 依 element_id 找 DOM 元素（在本次 observation 回傳的清單裡對應）
@@ -251,24 +325,57 @@ function executeScroll(amount) {
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   const { command_type, params = {} } = msg;
 
+  if (command_type === "get_page_elements") {
+    // 只回傳可互動元件（SubPlanner 用）
+    try {
+      const { elements, rawCount } = collectInteractiveElements();
+      sendResponse({
+        ok: true,
+        page: { url: location.href, title: document.title },
+        viewport: {
+          width: window.innerWidth,
+          height: window.innerHeight,
+          device_scale_factor: window.devicePixelRatio || 1,
+        },
+        elements,
+        raw_elements_count: rawCount,
+      });
+    } catch (err) {
+      sendResponse({ ok: false, error: String(err), elements: [] });
+    }
+    return true;
+  }
+
+  if (command_type === "get_page_text") {
+    // 只回傳頁面文字 + 表格（Planner / SubPlanner Verifier / Summary 用）
+    try {
+      const result = collectPageText();
+      sendResponse({ ok: true, ...result });
+    } catch (err) {
+      sendResponse({ ok: false, error: String(err), text: "", tables: [] });
+    }
+    return true;
+  }
+
   if (command_type === "get_page_observation") {
-    // 截圖由 background.js 用 chrome.tabs.captureVisibleTab 取，
-    // content script 只回傳 DOM observation。
-    const { elements, rawCount } = collectInteractiveElements();
-    sendResponse({
-      page: {
-        url: location.href,
-        title: document.title,
-      },
-      viewport: {
-        width: window.innerWidth,
-        height: window.innerHeight,
-        device_scale_factor: window.devicePixelRatio || 1,
-      },
-      elements,
-      raw_elements_count: rawCount,
-    });
-    return true; // 非同步
+    // 回傳可互動元件（截圖由 agent_bridge.js 另外抓，Executor / Verifier 用）
+    try {
+      const { elements, rawCount } = collectInteractiveElements();
+      sendResponse({
+        ok: true,
+        page: { url: location.href, title: document.title },
+        viewport: {
+          width: window.innerWidth,
+          height: window.innerHeight,
+          device_scale_factor: window.devicePixelRatio || 1,
+        },
+        elements,
+        raw_elements_count: rawCount,
+      });
+    } catch (err) {
+      sendResponse({ ok: false, error: String(err), elements: [] });
+    }
+    return true;
   }
 
   // if (command_type === "get_element_screen_position") {

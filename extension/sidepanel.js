@@ -193,6 +193,23 @@ function renderResult(state, reason) {
   scrollDown();
 }
 
+function renderSummary(content) {
+  if (!content) return;
+  const b = addMsg("agent");
+  b.classList.add("summary-bubble");
+  // 標題
+  const title = document.createElement("div");
+  title.className = "summary-title";
+  title.textContent = "📋 任務摘要";
+  b.appendChild(title);
+  // 內容（保留換行）
+  const body = document.createElement("div");
+  body.className = "summary-body";
+  body.textContent = content;
+  b.appendChild(body);
+  scrollDown();
+}
+
 // ---------------------------------------------------------------------------
 // 動作
 // ---------------------------------------------------------------------------
@@ -278,6 +295,7 @@ function handleEvent(e) {
   switch (e.kind) {
     case "step": renderStep(e); break;
     case "done": if (!finished) { finished = true; renderResult(e.state, e.reason || ""); } break;
+    case "summary": renderSummary(e.content || ""); break;
     default: break;
   }
 }

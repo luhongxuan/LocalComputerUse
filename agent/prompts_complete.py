@@ -534,12 +534,13 @@ def build_execution_user(
     )
 
 VERIFY_SYSTEM = """你是操作驗證者（Verifier）。
-你看到一張截圖與目前頁面的可互動元素清單，判斷「目前這個 plan step 是否已經完成」。
+你會收到：動作執行前後的元素狀態差異、頁面完整文字、截圖，以及這個步驟的成功標準。
+你的工作是判斷「目前這個 plan step 是否已經完成」，以及「整體任務是否已完成」。
 你不執行任何動作，只做判斷。
 只輸出 JSON，不要多餘文字。"""
 
 VERIFY_USER_TEMPLATE = """
-目前 plan step：
+目前 plan step（第 {current_step}/{total_steps} 步）：
   目標：{step_goal}
   預期動作類型：{step_action_type}
   成功標準：{success_checks}
@@ -550,24 +551,51 @@ VERIFY_USER_TEMPLATE = """
 目前頁面：{page_url}
 標題：{page_title}
 
-可互動元素：
-{elements}
+=== 元素狀態變化（動作前 → 動作後）===
+{elements_diff}
 
-請根據截圖與元素清單，詳細的比對 截圖的內容與 成功標準(success_checks) 是否一致來判斷這個 step 是否已完成。
+=== 頁面完整可見文字 ===
+{page_text}
+
+=== 可互動元素（動作後）===
+{elements_after}
+
+請依照以下三個步驟依序判斷：
+
+1. 【元素比對】查看元素狀態變化，確認是否有符合成功標準的 value/focused/text 改變。
+2. 【文字比對】查看頁面文字，確認是否出現成功標準描述的關鍵字或狀態。
+3. 【視覺確認】查看截圖，作為補充確認。
+
+判斷結果：
+- 若這個 step 的成功標準已達成，且這是最後一步 → action = "task_completed"
+- 若這個 step 的成功標準已達成，還有後續步驟 → action = "advance_step"
+- 若成功標準尚未達成但可以繼續嘗試 → action = "continue"
+- 若畫面出現明確錯誤狀態（錯誤訊息、跳轉到錯誤頁面）無法繼續 → action = "task_failed"
 
 輸出格式：
 {{
-  "observation": "截圖上看到了什麼",
+  "observation": "描述目前看到的畫面與元素狀態",
+  "elements_changed": "哪些元素有狀態變化",
+  "text_evidence": "頁面文字中找到的相關證據",
   "is_completed": true 或 false,
-  "action": "advance_step 或 continue 或 task_failed",
+  "action": "task_completed 或 advance_step 或 continue 或 task_failed",
   "reason": "判斷原因"
 }}
 
-規則：
-- step 目標已達成 → action = "advance_step"
-- step 尚未完成但可以繼續 → action = "continue"
-- 畫面狀態明顯錯誤無法繼續 → action = "task_failed"
-- 只輸出 JSON。"""
+只輸出 JSON。"""
+
+
+def _format_elements_diff(elements_before: str, elements_after: str) -> str:
+    """簡單比對 before/after 元素文字，標記有變化的行。"""
+    before_lines = set(elements_before.splitlines()) if elements_before else set()
+    after_lines = elements_after.splitlines() if elements_after else []
+    result = []
+    for line in after_lines:
+        if line not in before_lines:
+            result.append(f"[變化] {line}")
+        else:
+            result.append(f"       {line}")
+    return "\n".join(result) if result else "(無元素資料)"
 
 
 def build_verify_user(
@@ -576,16 +604,195 @@ def build_verify_user(
     history_text: str,
     page_url: str,
     page_title: str,
-    elements_text: str,
+    elements_before: str,
+    elements_after: str,
+    page_text: str,
+    current_step: int,
+    total_steps: int,
 ) -> str:
-    print("檢查階段 step_goal:", step_info.get("goal", ""), "step_action_type:", step_info.get("expected_action_type", ""), "success_checks:", step_info.get("success_checks", "（未定義，根據 goal 判斷）"))
+    success_checks = step_info.get("success_checks", "").strip() or "（未定義，根據 goal 判斷）"
+    print(
+        "檢查階段 step_goal:", step_info.get("goal", ""),
+        "step_action_type:", step_info.get("expected_action_type", ""),
+        "success_checks:", success_checks,
+    )
+    elements_diff = _format_elements_diff(elements_before, elements_after)
     return VERIFY_USER_TEMPLATE.format(
-        #task=task,
+        current_step=current_step + 1,
+        total_steps=total_steps,
         step_goal=step_info.get("goal", ""),
         step_action_type=step_info.get("expected_action_type", ""),
-        success_checks=step_info.get("success_checks", "（未定義，根據 goal 判斷）"),
+        success_checks=success_checks,
         history=history_text or "(尚無)",
         page_url=page_url or "(未知)",
         page_title=page_title or "(未知)",
-        elements=elements_text or "(無)",
+        elements_diff=elements_diff,
+        page_text=page_text[:3000] if page_text else "(無)",
+        elements_after=elements_after or "(無)",
     )
+
+
+# ---------- Summary ----------
+
+# ---------------------------------------------------------------------------
+# Summary prompts（工具決策 + 自然語言生成）
+# ---------------------------------------------------------------------------
+
+SUMMARY_TOOL_DECISION_SYSTEM = """你是資料分析助手。
+你會收到頁面資料的概要（表格欄位、筆數、文字摘要）以及使用者的任務。
+你的工作是決定要呼叫哪些工具來取得回答問題所需的資料。
+
+可用工具：
+- filter(table_index, column, operator, value) — 篩選行，operator 可為 ==、!=、>、>=、<、<=、contains，value 可為 "max"/"min"
+- sort(table_index, column, order) — 排序，order 為 "asc" 或 "desc"
+- limit(table_index, n) — 取前 n 筆
+- aggregate(table_index, column, operation) — 聚合，operation 為 sum/max/min/avg/count
+- group_by(table_index, group_col, agg_col, operation) — 分組聚合
+- search_text(keyword) — 在頁面文字裡找關鍵字
+- extract_numbers(pattern) — 從文字抽取數字
+- get_data_overview() — 取得詳細資料概要
+- parse_text_to_table(table_index) — 把純文字解析成表格
+
+規則：
+- 如果問題不需要資料處理（例如純問答），tool_calls 回傳空陣列
+- 工具會依序執行，前一個工具的結果會影響後面的工具
+- 只輸出 JSON，不要多餘文字
+
+輸出格式：
+{
+  "reasoning": "我需要做什麼來回答這個問題",
+  "tool_calls": [
+    {"tool": "工具名稱", "args": {"參數名": "參數值"}}
+  ]
+}"""
+
+SUMMARY_ANSWER_SYSTEM = """你是任務結果摘要助手。
+你會收到使用者的任務、任務狀態、工具執行結果。
+用自然語言回答使用者，把工具結果整理成清楚的回答。
+- 若任務成功：直接回答使用者的問題，呈現處理後的資料
+- 若任務失敗：說明在哪個步驟遇到問題
+- 語氣清楚直接，不要冗長
+使用繁體中文回答。"""
+
+SUMMARY_SYSTEM = """你是任務結果摘要助手。
+你會收到：使用者的原始任務、執行計畫、任務最終狀態，以及任務結束時的頁面文字與表格資料。
+你的工作是用自然語言回答使用者，告訴他任務完成了什麼、找到什麼資訊。
+如果頁面有結構化資料（例如車次、股票、表格），必須把相關資訊整理後呈現給使用者。
+使用繁體中文回答。只輸出 summary 文字，不要輸出 JSON。"""
+
+SUMMARY_EXTRACT_SYSTEM = """你是資料萃取助手。
+你會收到頁面文字和表格資料，以及使用者的問題。
+請從資料中萃取出與任務相關的結構化資訊，只輸出 JSON，格式為：
+{
+  "found_data": true 或 false,
+  "data_type": "資料類型描述，例如：車次列表、股票報價、查詢結果",
+  "items": [
+    {"key": "欄位名稱", "value": "值"}
+  ],
+  "raw_summary": "用一句話描述找到的資料"
+}
+若頁面沒有與任務相關的結構化資料，found_data 設為 false，items 為空陣列。
+只輸出 JSON。"""
+
+SUMMARY_USER_TEMPLATE = """使用者任務：{task}
+
+任務狀態：{state}
+執行步驟數：{steps}
+
+任務計畫：
+{plan_summary}
+
+頁面文字（任務結束時）：
+{page_text}
+
+萃取到的結構化資料：
+{extracted_data}
+
+請根據以上資訊，用自然語言回答使用者這個任務的結果。
+- 若任務成功：說明完成了什麼，並把找到的資料整理後呈現
+- 若任務失敗：說明在哪個步驟遇到問題，以及可能的原因
+- 語氣要清楚直接，不要過度冗長"""
+
+SUMMARY_EXTRACT_USER_TEMPLATE = """使用者任務：{task}
+
+頁面文字：
+{page_text}
+
+頁面表格資料：
+{tables_text}
+
+請萃取出與任務相關的結構化資訊。"""
+
+
+def build_summary_extract_user(task: str, page_text: str, tables: list) -> str:
+    tables_text = ""
+    for t in tables:
+        rows = t.get("rows", [])
+        if rows:
+            tables_text += f"\n表格 {t.get('table_index', '')}：\n"
+            for row in rows[:50]:  # 最多 50 行
+                tables_text += "  | " + " | ".join(str(c) for c in row) + " |\n"
+    return SUMMARY_EXTRACT_USER_TEMPLATE.format(
+        task=task,
+        page_text=page_text[:4000] if page_text else "(無)",
+        tables_text=tables_text[:3000] if tables_text else "(無表格)",
+    )
+
+
+def build_summary_user(
+    task: str,
+    state: str,
+    steps: int,
+    plan: list,
+    page_text: str,
+    extracted_data: str,
+) -> str:
+    plan_summary = "\n".join(
+        f"  步驟 {s.get('step', i+1)}: {s.get('goal', '')}"
+        for i, s in enumerate(plan)
+    )
+    return SUMMARY_USER_TEMPLATE.format(
+        task=task,
+        state={"completed": "成功完成", "failed": "執行失敗", "cancelled": "已取消"}.get(state, state),
+        steps=steps,
+        plan_summary=plan_summary,
+        page_text=page_text[:3000] if page_text else "(無頁面資料)",
+        extracted_data=extracted_data or "(無結構化資料)",
+    )
+
+
+def build_summary_tool_decision_user(
+    task: str,
+    overview_text: str,
+    tool_history: str,
+) -> str:
+    lines = [
+        f"使用者任務：{task}",
+        "",
+        "=== 頁面資料概要 ===",
+        overview_text,
+    ]
+    if tool_history:
+        lines += ["", "=== 已執行的工具結果 ===", tool_history]
+    lines += ["", "請決定接下來要呼叫哪些工具來回答這個問題。若已有足夠資料或不需要工具，tool_calls 回傳空陣列。"]
+    return "\n".join(lines)
+
+
+def build_summary_answer_user(
+    task: str,
+    state: str,
+    steps: int,
+    tool_results: str,
+    page_text_preview: str,
+) -> str:
+    state_label = {"completed": "成功完成", "failed": "執行失敗", "cancelled": "已取消"}.get(state, state)
+    lines = [
+        f"使用者任務：{task}",
+        f"任務狀態：{state_label}（共 {steps} 步）",
+    ]
+    if tool_results:
+        lines += ["", "=== 資料處理結果 ===", tool_results]
+    if page_text_preview:
+        lines += ["", "=== 頁面文字摘要 ===", page_text_preview]
+    lines += ["", "請根據以上資訊回答使用者。"]
+    return "\n".join(lines)
