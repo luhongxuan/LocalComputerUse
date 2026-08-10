@@ -317,6 +317,11 @@ class SessionRunner:
         s.result = outcome
         s.state = result.state.value
         s.emit("done", **outcome)
+
+        # 若有 summary，額外送一個 summary event 供前端顯示
+        if getattr(result, "summary", ""):
+            s.emit("summary", content=result.summary)
+
         s.close()
         return outcome
 

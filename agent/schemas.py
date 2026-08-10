@@ -150,6 +150,7 @@ def validate_plan(raw: Any) -> Tuple[bool, str, Dict[str, Any]]:
             "step": s.get("step", i),
             "goal": str(s.get("goal", "")).strip(),
             "expected_action_type": str(s.get("expected_action_type", "")).strip(),
+            "success_checks": str(s.get("success_checks", "")).strip(),
         })
 
     sc = raw.get("safety_check", {})

@@ -130,17 +130,26 @@ async function handleCommand(msg) {
       console.error("[Bridge]", err);
       result = { ok: false, error: err };
     } else if (command_type === "get_page_observation") {
+      // Executor / Verifier 用：元件 + 截圖（並行抓，減少等待時間）
       console.log("[Bridge] get_page_observation tabId=", tabId);
-      const [domObs] = await Promise.all([
+      const [domObs, screenshotB64] = await Promise.all([
         forwardToContentScript(tabId, "get_page_observation", {}),
-        //captureScreenshot(tabId),
+        captureScreenshot(tabId),
       ]);
-      result = { ...domObs };
+      result = { ...domObs, screenshot_base64: screenshotB64 };
       console.log(
         "[Bridge] observation elements=",
         result.elements?.length ?? "?",
         "url=", result.page?.url ?? "?"
       );
+    } else if (command_type === "get_page_elements") {
+      // SubPlanner 用：只有元件，不抓截圖
+      console.log("[Bridge] get_page_elements tabId=", tabId);
+      result = await forwardToContentScript(tabId, "get_page_elements", {});
+    } else if (command_type === "get_page_text") {
+      // Planner / SubPlanner Verifier / Summary 用：只有文字 + 表格
+      console.log("[Bridge] get_page_text tabId=", tabId);
+      result = await forwardToContentScript(tabId, "get_page_text", {});
     } else {
       result = await forwardToContentScript(tabId, command_type, params);
     }

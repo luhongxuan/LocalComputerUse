@@ -20,17 +20,18 @@ class OllamaClient:
         self.timeout = timeout
         self.temperature = temperature
 
-    def _post(self, messages: List[Dict], model: str) -> str:
+    def _post(self, messages: List[Dict], model: str, force_json: bool = True) -> str:
         payload = {
             "model": model,
             "messages": messages,
             "stream": False,
-            "format": "json",   # 強制 JSON 輸出
             "options": {
                 "temperature": self.temperature,
                 "num_ctx": 8192
             },
         }
+        if force_json:
+            payload["format"] = "json"  # 強制 JSON 輸出
         resp = requests.post(f"{self.host}/api/chat", json=payload, timeout=self.timeout)
         resp.raise_for_status()
         data = resp.json()
@@ -56,6 +57,22 @@ class OllamaClient:
 
         parsed = _safe_json_parse(raw)
         return parsed, raw
+
+    def chat_text(
+        self,
+        model: str,
+        system: str,
+        user: str,
+    ) -> str:
+        """呼叫模型並回傳純文字（不強制 JSON 格式）。"""    
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+        try:
+            return self._post(messages, model, force_json=False)
+        except requests.RequestException as e:
+            return f"[HTTP_ERROR] {e}"
 
 
 def _safe_json_parse(text: str) -> Optional[Dict]:

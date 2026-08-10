@@ -162,3 +162,23 @@ button.act:disabled { opacity: 0.5; cursor: default; }
   padding: 4px 12px; font-size: 11px; color: var(--muted);
   border-bottom: 1px solid var(--border); background: var(--bg);
 }
+
+/* ---- Summary bubble ---- */
+.summary-bubble {
+  background: color-mix(in srgb, var(--primary) 8%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--primary) 30%, transparent);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.summary-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--primary);
+  margin-bottom: 6px;
+}
+.summary-body {
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  color: var(--text);
+}
